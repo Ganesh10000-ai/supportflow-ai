@@ -25,13 +25,13 @@ If the AI is unavailable, tickets are still created and the team can handle them
 
 | Feature | What it does |
 |---|---|
-| 📝 **Ticket portal** | Customers submit and track tickets without an account |
+| 📝 **Ticket portal** | Customers log in to submit and track their tickets |
 | 🤖 **AI triage** | Category, sentiment, urgency, key details, confidence and reason |
 | 🧭 **Smart routing** | Python rules assign the department and final priority |
 | ✍️ **Reply assistant** | AI drafts, a person edits and approves |
 | ⏱️ **SLA monitoring** | Overdue tickets are flagged and escalated every minute |
 | 📊 **Analytics** | Category, priority, sentiment, workload, SLA compliance |
-| 🔐 **Team login** | JWT and hashed passwords, signup protected by a code |
+| 🔐 **Team login** | JWT, hashed passwords, Customer, Agent and Admin roles |
 | 🧾 **Activity log** | Records changes, replies, AI results and escalations |
 
 ## 🏗️ Architecture
@@ -113,6 +113,7 @@ Open `http://localhost:5173`.
 | `JWT_SECRET` | Backend | Yes | Signs login tokens |
 | `SIGNUP_CODE` | Backend | Yes | Controls team signup |
 | `FRONTEND_URL` | Backend | In production | Allowed website (no trailing `/`) |
+| `ADMIN_EMAIL` | Backend | For settings | This staff account is the admin |
 | `GROQ_MODEL` | Backend | No | Defaults to `openai/gpt-oss-120b` |
 | `DATABASE_URL` | Backend | No | Database location |
 | `VITE_API_URL` | Frontend | In production | Backend URL |
@@ -138,8 +139,7 @@ Then set `FRONTEND_URL` on Render to the Vercel URL and redeploy.
 | Method | Endpoint | Purpose |
 |---|---|---|
 | POST | `/auth/register`, `/auth/login` | Team access |
-| POST | `/public/tickets` | Create a ticket |
-| GET | `/public/tickets/{ref}` | Track a ticket |
+| POST, GET | `/my/tickets` | Customer tickets |
 | GET | `/tickets` | Search and filter |
 | PATCH | `/tickets/{id}` | Update or assign |
 | POST | `/tickets/{id}/analyze` | Re-run AI |
@@ -156,7 +156,6 @@ Interactive docs are available at `/docs` on the backend.
 - [ ] Email notifications
 - [ ] Customer follow-up messages
 - [ ] Rate limiting on the public form
-- [ ] Role-based access
 
 ## 👨‍💻 Author
 
