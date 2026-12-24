@@ -54,7 +54,7 @@ def test_sla_routing_and_history(monkeypatch):
     main.escalate()
     assert next(x for x in c.get("/sla/monitor", headers=h).json() if x["ref"] == ref)["breached"]
     c.post(f"/tickets/{t['id']}/responses", json={"message": "On it"}, headers=h)
-    assert c.get("/my/tickets", headers=customer()).json()[0]["replies"] == ["On it"]
+    assert c.get("/my/tickets", headers=customer()).json()[0]["messages"] == [{"mine": False, "text": "On it"}]
     with main.Session() as s:
         assert s.query(main.Response).count() and s.query(main.Assignment).count()
 
@@ -68,3 +68,13 @@ def test_roles():
     assert c.get("/admin/settings", headers=agent).status_code == 403
     assert c.get("/admin/settings", headers=auth_admin()).status_code == 200
     assert c.get("/my/tickets", headers=cu).json() == []
+
+def test_follow_up(monkeypatch):
+    monkeypatch.setattr(ai, "analyze", lambda _: None)
+    cu, h = customer("f@x.com"), auth_admin()
+    ref = c.post("/my/tickets", json=T, headers=cu).json()["ref"]
+    i = next(x["id"] for x in c.get("/tickets", headers=h).json() if x["ref"] == ref)
+    c.patch(f"/tickets/{i}", json={"status": "Resolved"}, headers=h)
+    url, msg = f"/my/tickets/{ref}/messages", {"message": "Still broken"}
+    assert c.post(url, json=msg, headers=customer("g@x.com")).status_code == 404
+    assert c.post(url, json=msg, headers=cu).json()["status"] == "Open"
