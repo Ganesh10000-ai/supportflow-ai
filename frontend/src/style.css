@@ -1,0 +1,11 @@
+:root{font:16px/1.5 "Atkinson Hyperlegible",system-ui,sans-serif;color:#17263c;background:#eef2f5}
+body{margin:0 auto;max-width:960px;padding:16px}
+nav,.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input,textarea,select,button{font:inherit;padding:8px;border:1px solid #b8c4d0;border-radius:4px}
+input,textarea{box-sizing:border-box;width:100%}
+.row input{width:auto;flex:1}
+button{background:#0b6e75;color:#fff;cursor:pointer}
+form{display:grid;gap:8px;max-width:520px}
+.ticket{background:#fff;border-left:8px solid #8a9bb0;padding:12px;margin:10px 0}
+.High{border-color:#d98a00}.Critical{border-color:#b3261e}
+p{white-space:pre-wrap}

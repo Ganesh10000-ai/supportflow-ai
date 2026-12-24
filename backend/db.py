@@ -1,0 +1,48 @@
+import os
+from datetime import datetime, timezone
+from sqlalchemy import create_engine, event, ForeignKey, JSON
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column as col, sessionmaker
+
+engine = create_engine(os.getenv("DATABASE_URL", "sqlite:///./support.db"), connect_args={"check_same_thread": False})
+@event.listens_for(engine, "connect")
+def pragmas(c, _):
+    c.execute("PRAGMA foreign_keys=ON"); c.execute("PRAGMA journal_mode=WAL")
+Session = sessionmaker(engine)
+now = lambda: datetime.now(timezone.utc).replace(tzinfo=None)
+
+class Base(DeclarativeBase): pass
+class User(Base):
+    __tablename__ = "users"
+    id: Mapped[int] = col(primary_key=True)
+    name: Mapped[str]
+    email: Mapped[str] = col(unique=True)
+    password_hash: Mapped[str]
+class Ticket(Base):
+    __tablename__ = "tickets"
+    id: Mapped[int] = col(primary_key=True)
+    ref: Mapped[str] = col(unique=True)
+    email: Mapped[str]
+    subject: Mapped[str]
+    description: Mapped[str]
+    status: Mapped[str] = col(default="Open", index=True)
+    category: Mapped[str] = col(default="Other")
+    priority: Mapped[str] = col(default="Medium")
+    department: Mapped[str] = col(default="General Support")
+    agent_id: Mapped[int | None] = col(ForeignKey("users.id"))
+    analysis: Mapped[dict | None] = col(JSON)
+    draft: Mapped[str] = col(default="")
+    escalated: Mapped[bool] = col(default=False)
+    created_at: Mapped[datetime] = col(default=now)
+    response_due: Mapped[datetime]
+    resolution_due: Mapped[datetime]
+    responded_at: Mapped[datetime | None]
+    resolved_at: Mapped[datetime | None]
+class Event(Base):  # replies and audit trail
+    __tablename__ = "events"
+    id: Mapped[int] = col(primary_key=True)
+    ticket_id: Mapped[int] = col(ForeignKey("tickets.id"), index=True)
+    actor: Mapped[str]
+    kind: Mapped[str]
+    text: Mapped[str]
+    created_at: Mapped[datetime] = col(default=now)
+Base.metadata.create_all(engine)
