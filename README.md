@@ -153,9 +153,7 @@ Interactive docs are available at `/docs` on the backend.
 
 ## 🗺️ Roadmap
 
-- [ ] Automated tests
 - [ ] Email notifications
-- [ ] Editable SLA rules
 - [ ] Customer follow-up messages
 - [ ] Rate limiting on the public form
 - [ ] Role-based access
