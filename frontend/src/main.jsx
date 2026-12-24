@@ -17,34 +17,29 @@ const values = (e) => { e.preventDefault(); return Object.fromEntries(new FormDa
 const Field = (p) => <input name={p.name} placeholder={p.label} aria-label={p.label} required {...p} />;
 
 function Customer() {
-  const [msg, setMsg] = useState("");
+  const [list, setList] = useState([]);
   const [busy, setBusy] = useState(false);
-  return <>
-    <header className="hero"><h2>Need help? Send us your problem</h2><p>This page is for customers. Support staff should open “Team workspace” at the top.</p><ol className="steps"><li><b>Send a ticket.</b> Fill in the “New ticket” form.</li><li><b>Copy your ticket ID.</b> It appears after you send.</li><li><b>Check progress.</b> Enter the ID under “Track a ticket” to see status and replies.</li></ol></header>
+  const load = () => run(api("/my/tickets").then(setList));
+  useEffect(() => { load(); }, []);
+  return <><header className="hero"><h2>Need help? Send us your problem</h2><p>Fill in the form, then follow status and replies under “My tickets”.</p></header>
     <div className="two"><section className="card"><h3>New ticket</h3>
-    <form onSubmit={(e) => { const v = values(e); setBusy(true);
-      run(api("/public/tickets", v).then((t) => setMsg("Ticket created. Save this ID: " + t.ref))).finally(() => setBusy(false)); }}>
-      <Field name="email" type="email" label="Your email" /><Field name="subject" label="Subject" />
-      <textarea name="description" rows="5" placeholder="What happened?" required minLength="10" />
-      <button disabled={busy}>{busy ? "Sending…" : "Send ticket"}</button>
-    </form>
-    </section><section className="card"><h3>Track a ticket</h3>
-    <form onSubmit={(e) => { const { ref } = values(e);
-      run(api("/public/tickets/" + encodeURIComponent(ref.trim())).then((t) => setMsg([t.status, ...t.replies].join("\n\n")))); }}>
-      <Field name="ref" label="Ticket ID" /><button>Check status</button>
-    </form>
-    <p role="status">{msg}</p></section></div>
-  </>;
+      <form onSubmit={(e) => { const v = values(e), form = e.target; setBusy(true);
+        run(api("/my/tickets", v).then(() => { form.reset(); load(); })).finally(() => setBusy(false)); }}>
+        <Field name="subject" label="Subject" /><textarea name="description" rows="5" placeholder="What happened?" required minLength="10" />
+        <button disabled={busy}>{busy ? "Sending…" : "Send ticket"}</button></form></section>
+    <section className="card"><h3>My tickets</h3><button onClick={load}>Refresh</button>
+      {list.length ? list.map((t) => <div key={t.ref}><p><b>{t.subject}</b><br />{t.ref}: {t.status}</p>{t.replies.map((r, i) => <p className="hint" key={i}>Reply: {r}</p>)}</div>) : <p className="hint">Tickets you send will appear here.</p>}</section></div></>;
 }
 
 function Auth({ done }) {
   const [isNew, setNew] = useState(false);
-  return <form onSubmit={(e) => run(api(isNew ? "/auth/register" : "/auth/login", values(e)).then((r) => { localStorage.token = r.token; done(); }))}>
-    <h2>Team {isNew ? "signup" : "login"}</h2><p className="hint">For support staff only. Customers don’t need an account: choose “Customer” at the top. {isNew ? "Ask your team for the signup code." : "First time here? Choose “Create an account” below."}</p>
-    {isNew && <><Field name="name" label="Name" /><Field name="code" label="Signup code" /></>}
+  return <form onSubmit={(e) => run(api(isNew ? "/auth/register" : "/auth/login", values(e)).then((r) => { localStorage.token = r.token; localStorage.role = r.role; done(r.role); }))}>
+    <h2>{isNew ? "Create account" : "Log in"}</h2>
+    <p className="hint">Customers send and track tickets. Support staff manage them.</p>
+    {isNew && <><Field name="name" label="Name" /><input name="code" placeholder="Staff signup code (customers leave empty)" aria-label="Staff signup code" /></>}
     <Field name="email" type="email" label="Email" /><Field name="password" type="password" label="Password" />
     <button>{isNew ? "Create account" : "Log in"}</button>
-    <a href="#team" onClick={() => setNew(!isNew)}>{isNew ? "I have an account" : "Create an account"}</a>
+    <a href="#" onClick={(e) => { e.preventDefault(); setNew(!isNew); }}>{isNew ? "I have an account" : "New here? Create an account"}</a>
   </form>;
 }
 
@@ -103,7 +98,7 @@ function Team() {
     .then(([a, b, c]) => { setList(a); setAgents(b); setStats(c); }));
   useEffect(() => { load(); }, [q, status]);
   return <>
-    <div className="tabs">{["Dashboard", "Tickets", "Settings"].map((x) => <button key={x} aria-pressed={tab === x} onClick={() => { setTab(x); load(); }}>{x}</button>)}</div>
+    <div className="tabs">{["Dashboard", "Tickets", ...(localStorage.role === "admin" ? ["Settings"] : [])].map((x) => <button key={x} aria-pressed={tab === x} onClick={() => { setTab(x); load(); }}>{x}</button>)}</div>
     <p className="hint">{{ Dashboard: "An overview of all tickets. Charts fill in as customers send tickets.", Tickets: "Press Open on a ticket to read it, assign it, draft a reply with AI and publish it. Change its status to Resolved when done.", Settings: "Set how quickly each priority must be answered and solved, and which department handles each category." }[tab]}</p>
     {tab === "Settings" ? <Settings /> : tab === "Dashboard" ? (stats ? <>
       <div className="kpis">{[["Total tickets", stats.total], ["Open now", stats.open], ["SLA met", stats.sla == null ? "n/a" : stats.sla + "%"], ["Avg. resolution", stats.hours == null ? "n/a" : stats.hours + " h"]].map(([k, v]) => <div className="card" key={k}><strong>{v}</strong>{k}</div>)}</div>
@@ -113,17 +108,15 @@ function Team() {
       <select aria-label="Status filter" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All statuses</option>{["Open", "In Progress", "Waiting for Customer", "Resolved", "Closed"].map((x) => <option key={x}>{x}</option>)}</select>
       <select aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value)}>{Object.keys(sorters).map((x) => <option key={x}>{x}</option>)}</select>
       <button onClick={load}>Refresh</button></div>
-    {list.length ? [...list].sort(sorters[sort]).map((t) => <Ticket key={t.id} t={t} agents={agents} reload={load} />) : <p className="hint">No tickets to show. Send one from the “Customer” page, or clear your search and filter.</p>}
+    {list.length ? [...list].sort(sorters[sort]).map((t) => <Ticket key={t.id} t={t} agents={agents} reload={load} />) : <p className="hint">No tickets to show. Customers send them after logging in, or clear your search and filter.</p>}
     </>}
   </>;
 }
 
 function App() {
-  const [page, setPage] = useState(location.hash);
-  const [authed, setAuthed] = useState(!!localStorage.token);
-  useEffect(() => { onhashchange = () => setPage(location.hash); }, []);
-  return <><nav><h1>SupportFlow AI</h1><a href="#" aria-current={page !== "#team" ? "page" : undefined}>Customer</a><a href="#team" aria-current={page === "#team" ? "page" : undefined}>Team workspace</a>
-    {authed && <button onClick={() => { localStorage.clear(); setAuthed(false); }}>Log out</button>}</nav>
-    {page !== "#team" ? <Customer /> : authed ? <Team /> : <Auth done={() => setAuthed(true)} />}</>;
+  const [role, setRole] = useState(localStorage.token ? localStorage.role : "");
+  return <><nav><h1>SupportFlow AI</h1>{role && <><span>{{ customer: "Customer", agent: "Team workspace (agent)", admin: "Team workspace (admin)" }[role]}</span>
+    <button onClick={() => { localStorage.clear(); setRole(""); }}>Log out</button></>}</nav>
+    {!role ? <Auth done={setRole} /> : role === "customer" ? <Customer /> : <Team />}</>;
 }
 createRoot(document.getElementById("root")).render(<App />);
