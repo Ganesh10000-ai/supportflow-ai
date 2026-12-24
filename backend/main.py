@@ -184,7 +184,7 @@ def stats(u=Depends(me), s=Depends(db)):
         "total": len(ts), "open": sum(t.status not in CLOSED for t in ts),
         "sla": round(100 * ok / len(done)) if done else None,
         "hours": round(sum((t.resolved_at - t.created_at).total_seconds() for t in done) / 3600 / len(done), 1) if done else None,
-        "Category": chart(t.category for t in ts), "Priority": chart(t.priority for t in ts),
+        "Department": chart(t.department for t in ts), "Category": chart(t.category for t in ts), "Priority": chart(t.priority for t in ts),
         "Sentiment": chart(t.analysis["sentiment"] for t in ts if t.analysis),
         "Workload": chart(names.get(t.agent_id, "Unassigned") for t in ts if t.status not in CLOSED),
     }
