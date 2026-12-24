@@ -20,19 +20,20 @@ function Customer() {
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
   return <>
-    <h2>Get help</h2>
+    <header className="hero"><h2>How can we help?</h2><p>Tell us what happened and keep your ticket ID to follow progress.</p></header>
+    <div className="two"><section className="card"><h3>New ticket</h3>
     <form onSubmit={(e) => { const v = values(e); setBusy(true);
       run(api("/public/tickets", v).then((t) => setMsg("Ticket created. Save this ID: " + t.ref))).finally(() => setBusy(false)); }}>
       <Field name="email" type="email" label="Your email" /><Field name="subject" label="Subject" />
       <textarea name="description" rows="5" placeholder="What happened?" required minLength="10" />
       <button disabled={busy}>{busy ? "Sending…" : "Send ticket"}</button>
     </form>
-    <h3>Track a ticket</h3>
+    </section><section className="card"><h3>Track a ticket</h3>
     <form onSubmit={(e) => { const { ref } = values(e);
       run(api("/public/tickets/" + encodeURIComponent(ref.trim())).then((t) => setMsg([t.status, ...t.replies].join("\n\n")))); }}>
       <Field name="ref" label="Ticket ID" /><button>Check status</button>
     </form>
-    <p role="status">{msg}</p>
+    <p role="status">{msg}</p></section></div>
   </>;
 }
 
@@ -55,7 +56,7 @@ function Ticket({ t, agents, reload }) {
   const act = (path, body, method = "POST") => run(api(`/tickets/${t.id}${path}`, body, method).then((r) => { if (path === "/draft-response") setText(r.draft); load(); reload(); }));
   const pick = (key, list) => <select aria-label={key} value={t[key]} onChange={(e) => act("", { [key]: e.target.value }, "PATCH")}>{list.map((x) => <option key={x}>{x}</option>)}</select>;
   return <div className={"ticket " + t.priority}>
-    <div className="row"><b>{t.subject}</b><span>{t.ref}, {t.department}, due {new Date(t.resolution_due + "Z").toLocaleString()} {t.escalated && "⚠ escalated"}</span>
+    <div className="row"><b>{t.subject}</b><span>{t.ref}, {t.department}, due {new Date(t.resolution_due + "Z").toLocaleString()} {t.escalated ? <em className="bad">Escalated</em> : !t.resolved_at && new Date(t.resolution_due + "Z") - Date.now() < 4 * 36e5 && <em className="soon">Due soon</em>}</span>
       <button onClick={() => { setOpen(!open); setText(t.draft); load(); }}>{open ? "Close" : "Open"}</button></div>
     {open && <>
       <p>{t.description}</p>
@@ -79,18 +80,22 @@ function Ticket({ t, agents, reload }) {
 
 function Team() {
   const [list, setList] = useState([]), [agents, setAgents] = useState([]), [stats, setStats] = useState();
+  const [tab, setTab] = useState("Dashboard");
   const [q, setQ] = useState(""), [status, setStatus] = useState("");
   const load = () => run(Promise.all([api(`/tickets?q=${encodeURIComponent(q)}&status=${status}`), api("/agents"), api("/analytics/overview")])
     .then(([a, b, c]) => { setList(a); setAgents(b); setStats(c); }));
   useEffect(() => { load(); }, [q, status]);
   return <>
-    {stats && <><p>{stats.total} tickets, {stats.open} open, SLA met: {stats.sla ?? "n/a"}%, average resolution: {stats.hours ?? "n/a"} h</p>
-      <div className="row">{["Category", "Priority", "Sentiment", "Workload"].map((k) => <div key={k} style={{ flex: "1 1 280px", minWidth: 0 }}><b>{k}</b>
-        <ResponsiveContainer height={160}><BarChart data={stats[k]}><XAxis dataKey="name" /><YAxis allowDecimals={false} width={28} /><Tooltip /><Bar dataKey="count" fill="#0b6e75" /></BarChart></ResponsiveContainer></div>)}</div></>}
+    <div className="tabs">{["Dashboard", "Tickets"].map((x) => <button key={x} aria-pressed={tab === x} onClick={() => { setTab(x); load(); }}>{x}</button>)}</div>
+    {tab === "Dashboard" ? (stats ? <>
+      <div className="kpis">{[["Total tickets", stats.total], ["Open now", stats.open], ["SLA met", stats.sla == null ? "n/a" : stats.sla + "%"], ["Avg. resolution", stats.hours == null ? "n/a" : stats.hours + " h"]].map(([k, v]) => <div className="card" key={k}><strong>{v}</strong>{k}</div>)}</div>
+      <div className="charts">{["Category", "Priority", "Sentiment", "Department", "Workload"].map((k) => <div key={k} className="card"><h3>{k}</h3>
+        <ResponsiveContainer height={200}><BarChart data={stats[k]}><XAxis dataKey="name" tick={{ fontSize: 12 }} /><YAxis allowDecimals={false} width={28} /><Tooltip /><Bar dataKey="count" fill="#4f46e5" radius={[6, 6, 0, 0]} /></BarChart></ResponsiveContainer></div>)}</div></> : <p>Loading…</p>) : <>
     <div className="row"><input placeholder="Search subject or ID" value={q} onChange={(e) => setQ(e.target.value)} />
       <select aria-label="Status filter" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All statuses</option>{["Open", "In Progress", "Waiting for Customer", "Resolved", "Closed"].map((x) => <option key={x}>{x}</option>)}</select>
       <button onClick={load}>Refresh</button></div>
     {list.length ? list.map((t) => <Ticket key={t.id} t={t} agents={agents} reload={load} />) : <p>No tickets to show.</p>}
+    </>}
   </>;
 }
 
