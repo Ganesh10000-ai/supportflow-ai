@@ -4,3 +4,4 @@ sqlalchemy>=2
 pydantic>=2
 pyjwt
 groq
+psycopg[binary]

@@ -3,10 +3,13 @@ from datetime import datetime, timezone
 from sqlalchemy import create_engine, event, ForeignKey, JSON
 from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column as col, sessionmaker
 
-engine = create_engine(os.getenv("DATABASE_URL", "sqlite:///./support.db"), connect_args={"check_same_thread": False})
-@event.listens_for(engine, "connect")
-def pragmas(c, _):
-    c.execute("PRAGMA foreign_keys=ON"); c.execute("PRAGMA journal_mode=WAL")
+url = os.getenv("DATABASE_URL", "sqlite:///./support.db").replace("postgresql://", "postgresql+psycopg://", 1)
+lite = url.startswith("sqlite")
+engine = create_engine(url, pool_pre_ping=True, connect_args={"check_same_thread": False} if lite else {})
+if lite:
+    @event.listens_for(engine, "connect")
+    def pragmas(c, _):
+        c.execute("PRAGMA foreign_keys=ON"); c.execute("PRAGMA journal_mode=WAL")
 Session = sessionmaker(engine)
 now = lambda: datetime.now(timezone.utc).replace(tzinfo=None)
 
