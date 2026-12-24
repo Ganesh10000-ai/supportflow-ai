@@ -9,13 +9,15 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 import ai
-from db import Session, User, Ticket, Event, Setting, Department, AIAnalysis, Assignment, Response, now
+from db import Session, User, Ticket, Event, Setting, Department, AIAnalysis, Assignment, Response, CustomerAccount, Owner, now
 
 SECRET = os.environ["JWT_SECRET"]
 SIGNUP_CODE = os.environ["SIGNUP_CODE"]
 SLA = {"Critical": (1, 4), "High": (4, 24), "Medium": (8, 48), "Low": (24, 72)}  # hours
 DEPT = {"Payment": "Payment Support", "Technical": "Tech Support", "Delivery": "Logistics", "Account": "Account Support"}
 CLOSED = ("Resolved", "Closed")
+ADMIN_EMAIL = os.getenv("ADMIN_EMAIL", "").lower()
+STAFF = select(User.id).where(User.id.not_in(select(CustomerAccount.user_id)))
 
 def escalate():
     with Session.begin() as s:
@@ -48,19 +50,30 @@ def me(authorization: str = Header(""), s=Depends(db)):
     if not u: raise HTTPException(401, "Please log in")
     return u
 
+def role(u, s):
+    if s.get(CustomerAccount, u.id): return "customer"
+    return "admin" if u.email == ADMIN_EMAIL else "agent"
+
+def staff(u=Depends(me), s=Depends(db)):
+    if role(u, s) == "customer": raise HTTPException(403, "Support staff only")
+    return u
+
+def admin(u=Depends(me), s=Depends(db)):
+    if role(u, s) != "admin": raise HTTPException(403, "Admins only")
+    return u
+
 row = lambda o: {c.name: getattr(o, c.name) for c in o.__table__.columns}
 pw = lambda p, salt: hashlib.scrypt(p.encode(), salt=salt, n=2**14, r=8, p=1).hex()
-def token(u):
-    return {"token": jwt.encode({"sub": str(u.id), "exp": now() + timedelta(hours=12)}, SECRET), "name": u.name}
+def token(u, s):
+    return {"token": jwt.encode({"sub": str(u.id), "exp": now() + timedelta(hours=12)}, SECRET), "name": u.name, "role": role(u, s)}
 
 class Login(BaseModel):
     email: str
     password: str = Field(min_length=8, max_length=100)
 class Register(Login):
     name: str
-    code: str
+    code: str = ""
 class NewTicket(BaseModel):
-    email: str = Field(pattern=r".+@.+\..+")
     subject: str = Field(min_length=3, max_length=150)
     description: str = Field(min_length=10, max_length=4000)
 class Patch(BaseModel):
@@ -73,19 +86,23 @@ class Reply(BaseModel):
 
 @app.post("/auth/register")
 def register(d: Register, s=Depends(db)):
-    if not hmac.compare_digest(d.code.encode(), SIGNUP_CODE.encode()): raise HTTPException(403, "Wrong signup code")
+    is_staff = bool(d.code)
+    if d.email.lower() == ADMIN_EMAIL and not is_staff: raise HTTPException(403, "This email needs the signup code")
+    if is_staff and not hmac.compare_digest(d.code.encode(), SIGNUP_CODE.encode()): raise HTTPException(403, "Wrong signup code")
     if s.scalar(select(User).where(User.email == d.email.lower())): raise HTTPException(409, "Email already registered")
     salt = secrets.token_bytes(16)
     u = User(name=d.name, email=d.email.lower(), password_hash=salt.hex() + ":" + pw(d.password, salt))
-    s.add(u); s.commit()
-    return token(u)
+    s.add(u); s.flush()
+    if not is_staff: s.add(CustomerAccount(user_id=u.id))
+    s.commit()
+    return token(u, s)
 
 @app.post("/auth/login")
 def login(d: Login, s=Depends(db)):
     u = s.scalar(select(User).where(User.email == d.email.lower()))
     if u:
         salt, h = u.password_hash.split(":")
-        if hmac.compare_digest(h, pw(d.password, bytes.fromhex(salt))): return token(u)
+        if hmac.compare_digest(h, pw(d.password, bytes.fromhex(salt))): return token(u, s)
     raise HTTPException(401, "Wrong email or password")
 
 def setting(s, key):
@@ -97,7 +114,7 @@ def log(s, t, actor, kind, text):
 
 def auto_assign(s, t):
     load = Counter(s.scalars(select(Ticket.agent_id).where(Ticket.status.not_in(CLOSED))))
-    ids = list(s.scalars(select(User.id)))
+    ids = list(s.scalars(STAFF))
     if ids and not t.agent_id:
         t.agent_id = min(ids, key=lambda i: load[i])
         log(s, t, "system", "assign", f"Assigned to {s.get(User, t.agent_id).name}")
@@ -125,19 +142,20 @@ def run_ai(t, s):
     record(s, t)
     s.commit()
 
-@app.post("/public/tickets")
-def create(d: NewTicket, s=Depends(db)):
-    t = Ticket(ref="TKT-" + secrets.token_hex(6).upper(), created_at=now(), priority="Medium", **d.model_dump())
-    set_due(t, s); s.add(t); s.commit()
+@app.post("/my/tickets")
+def create(d: NewTicket, u=Depends(me), s=Depends(db)):
+    if role(u, s) != "customer": raise HTTPException(403, "Log in as a customer to send tickets")
+    t = Ticket(ref="TKT-" + secrets.token_hex(6).upper(), email=u.email, created_at=now(), priority="Medium", **d.model_dump())
+    set_due(t, s); s.add(t); s.flush()
+    s.add(Owner(ticket_id=t.id, user_id=u.id)); s.commit()
     run_ai(t, s)
     return {"ref": t.ref}
 
-@app.get("/public/tickets/{ref}")
-def track(ref: str, s=Depends(db)):
-    t = s.scalar(select(Ticket).where(Ticket.ref == ref))
-    if not t: raise HTTPException(404, "Ticket not found")
-    q = select(Event.text).where(Event.ticket_id == t.id, Event.kind == "reply")
-    return {"status": t.status, "replies": list(s.scalars(q))}
+@app.get("/my/tickets")
+def mine(u=Depends(me), s=Depends(db)):
+    q = select(Ticket).join(Owner, Owner.ticket_id == Ticket.id).where(Owner.user_id == u.id).order_by(Ticket.id.desc())
+    replies = lambda t: list(s.scalars(select(Event.text).where(Event.ticket_id == t.id, Event.kind == "reply")))
+    return [{"ref": t.ref, "subject": t.subject, "status": t.status, "replies": replies(t)} for t in s.scalars(q)]
 
 def get(i, s):
     t = s.get(Ticket, i)
@@ -145,26 +163,26 @@ def get(i, s):
     return t
 
 @app.get("/tickets")
-def tickets(q: str = "", status: str = "", u=Depends(me), s=Depends(db)):
+def tickets(q: str = "", status: str = "", u=Depends(staff), s=Depends(db)):
     stmt = select(Ticket).order_by(Ticket.escalated.desc(), Ticket.resolution_due)
     if q: stmt = stmt.where(Ticket.subject.icontains(q) | Ticket.ref.icontains(q))
     if status: stmt = stmt.where(Ticket.status == status)
     return [row(t) for t in s.scalars(stmt)]
 
 @app.get("/agents")
-def agents(u=Depends(me), s=Depends(db)):
-    return [{"id": a.id, "name": a.name} for a in s.scalars(select(User))]
+def agents(u=Depends(staff), s=Depends(db)):
+    return [{"id": a.id, "name": a.name} for a in s.scalars(select(User).where(User.id.in_(STAFF)))]
 
 @app.get("/tickets/{i}/activity")
-def activity(i: int, u=Depends(me), s=Depends(db)):
+def activity(i: int, u=Depends(staff), s=Depends(db)):
     return [row(e) for e in s.scalars(select(Event).where(Event.ticket_id == i).order_by(Event.id))]
 
 @app.patch("/tickets/{i}")
-def update(i: int, d: Patch, u=Depends(me), s=Depends(db)):
+def update(i: int, d: Patch, u=Depends(staff), s=Depends(db)):
     t = get(i, s)
     for k, v in d.model_dump(exclude_unset=True).items():
         if v is None and k != "agent_id": continue
-        if k == "agent_id" and v is not None and not s.get(User, v): raise HTTPException(422, "Unknown agent")
+        if k == "agent_id" and v is not None and v not in s.scalars(STAFF).all(): raise HTTPException(422, "Unknown agent")
         old = getattr(t, k)
         if old == v: continue
         setattr(t, k, v)
@@ -179,11 +197,11 @@ def update(i: int, d: Patch, u=Depends(me), s=Depends(db)):
     return row(t)
 
 @app.post("/tickets/{i}/analyze")
-def reanalyze(i: int, u=Depends(me), s=Depends(db)):
+def reanalyze(i: int, u=Depends(staff), s=Depends(db)):
     t = get(i, s); run_ai(t, s); return row(t)
 
 @app.post("/tickets/{i}/draft-response")
-def make_draft(i: int, u=Depends(me), s=Depends(db)):
+def make_draft(i: int, u=Depends(staff), s=Depends(db)):
     t = get(i, s)
     try: t.draft = ai.draft(f"{t.subject}\n{t.description}")
     except Exception: raise HTTPException(503, "AI unavailable. Write the reply yourself.")
@@ -191,7 +209,7 @@ def make_draft(i: int, u=Depends(me), s=Depends(db)):
     return row(t)
 
 @app.post("/tickets/{i}/responses")
-def reply(i: int, d: Reply, u=Depends(me), s=Depends(db)):
+def reply(i: int, d: Reply, u=Depends(staff), s=Depends(db)):
     t = get(i, s)
     t.responded_at, t.draft = t.responded_at or now(), ""
     s.add(Event(ticket_id=i, actor=u.name, kind="reply", text=d.message))
@@ -200,7 +218,7 @@ def reply(i: int, d: Reply, u=Depends(me), s=Depends(db)):
     return row(t)
 
 @app.get("/analytics/overview")
-def stats(u=Depends(me), s=Depends(db)):
+def stats(u=Depends(staff), s=Depends(db)):
     ts = list(s.scalars(select(Ticket)))
     names = {a.id: a.name for a in s.scalars(select(User))}
     done = [t for t in ts if t.resolved_at]
@@ -222,21 +240,21 @@ class Assign(BaseModel):
     agent_id: int
 
 @app.post("/tickets/{i}/assign")
-def assign(i: int, d: Assign, u=Depends(me), s=Depends(db)):
+def assign(i: int, d: Assign, u=Depends(staff), s=Depends(db)):
     return update(i, Patch(agent_id=d.agent_id), u, s)
 
 @app.put("/tickets/{i}/draft")
-def save_draft(i: int, d: Reply, u=Depends(me), s=Depends(db)):
+def save_draft(i: int, d: Reply, u=Depends(staff), s=Depends(db)):
     t = get(i, s); t.draft = d.message; log(s, t, u.name, "draft", "Draft saved"); s.commit()
     return row(t)
 
 @app.delete("/tickets/{i}/draft")
-def reject_draft(i: int, u=Depends(me), s=Depends(db)):
+def reject_draft(i: int, u=Depends(staff), s=Depends(db)):
     t = get(i, s); log(s, t, u.name, "draft", "Draft rejected: " + t.draft); t.draft = ""; s.commit()
     return row(t)
 
 @app.get("/sla/monitor")
-def monitor(u=Depends(me), s=Depends(db)):
+def monitor(u=Depends(staff), s=Depends(db)):
     open_ = s.scalars(select(Ticket).where(Ticket.status.not_in(CLOSED)).order_by(Ticket.resolution_due))
     return [{"ref": t.ref, "breached": t.escalated, "minutes_left": int((t.resolution_due - now()).total_seconds() // 60)} for t in open_]
 
@@ -250,14 +268,14 @@ def save(s, key, value):
     return setting(s, key)
 
 @app.get("/admin/settings")
-def read_settings(u=Depends(me), s=Depends(db)):
+def read_settings(u=Depends(admin), s=Depends(db)):
     return {"sla": setting(s, "sla"), "routing": {"Other": "General Support", **setting(s, "routing")}}
 
 @app.post("/admin/sla-policies")
-def set_sla(d: Policies, u=Depends(me), s=Depends(db)):
+def set_sla(d: Policies, u=Depends(admin), s=Depends(db)):
     if any(h < 1 or h > 720 for pair in d.sla.values() for h in pair): raise HTTPException(422, "Hours must be 1 to 720")
     return save(s, "sla", d.sla)
 
 @app.post("/admin/routing-rules")
-def set_routing(d: Routing, u=Depends(me), s=Depends(db)):
+def set_routing(d: Routing, u=Depends(admin), s=Depends(db)):
     return save(s, "routing", d.routing)

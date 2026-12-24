@@ -70,4 +70,11 @@ class Response(History, Base):
     __tablename__ = "responses"
     sender_id: Mapped[int] = col(ForeignKey("users.id"))
     message: Mapped[str]
+class CustomerAccount(Base):
+    __tablename__ = "customer_accounts"
+    user_id: Mapped[int] = col(ForeignKey("users.id"), primary_key=True)
+class Owner(Base):
+    __tablename__ = "ticket_owners"
+    ticket_id: Mapped[int] = col(ForeignKey("tickets.id"), primary_key=True)
+    user_id: Mapped[int] = col(ForeignKey("users.id"), index=True)
 Base.metadata.create_all(engine)
