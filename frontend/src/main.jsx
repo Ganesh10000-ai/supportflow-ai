@@ -16,6 +16,21 @@ const run = (p) => p.catch((e) => alert(e.message));
 const values = (e) => { e.preventDefault(); return Object.fromEntries(new FormData(e.target)); };
 const Field = (p) => <input name={p.name} placeholder={p.label} aria-label={p.label} required {...p} />;
 
+function MyTicket({ t, reload }) {
+  const [open, setOpen] = useState(false);
+  const [text, setText] = useState("");
+  return <div className="mine">
+    <div className="row"><span style={{ flex: 1 }}><b>{t.subject}</b><br />{t.ref}</span>
+      <button aria-expanded={open} onClick={() => { setOpen(!open); if (!open) reload(); }}>{open ? "Hide status" : "View status"}</button></div>
+    {open && <><p>Status: <b>{t.status}</b></p>
+      {t.messages.length ? t.messages.map((x, i) => <p className={x.mine ? "msg you" : "msg"} key={i}><b>{x.mine ? "You" : "Support team"}</b><br />{x.text}</p>) : <p className="hint">No replies yet.</p>}
+      {t.status === "Closed" ? <p className="hint">This ticket is closed. Send a new one if you still need help.</p> :
+        <form onSubmit={(e) => { e.preventDefault(); run(api(`/my/tickets/${t.ref}/messages`, { message: text }).then(() => { setText(""); reload(); })); }}>
+          <textarea rows="3" aria-label="Your reply" placeholder="Write a reply…" required value={text} onChange={(e) => setText(e.target.value)} />
+          <button>Send reply</button></form>}</>}
+  </div>;
+}
+
 function Customer() {
   const [list, setList] = useState([]);
   const [busy, setBusy] = useState(false);
@@ -28,7 +43,7 @@ function Customer() {
         <Field name="subject" label="Subject" /><textarea name="description" rows="5" placeholder="What happened?" required minLength="10" />
         <button disabled={busy}>{busy ? "Sending…" : "Send ticket"}</button></form></section>
     <section className="card"><h3>My tickets</h3><button onClick={load}>Refresh</button>
-      {list.length ? list.map((t) => <div key={t.ref}><p><b>{t.subject}</b><br />{t.ref}: {t.status}</p>{t.replies.map((r, i) => <p className="hint" key={i}>Reply: {r}</p>)}</div>) : <p className="hint">Tickets you send will appear here.</p>}</section></div></>;
+      {list.length ? list.map((t) => <MyTicket key={t.ref} t={t} reload={load} />) : <p className="hint">Tickets you send will appear here.</p>}</section></div></>;
 }
 
 function Auth({ done }) {
