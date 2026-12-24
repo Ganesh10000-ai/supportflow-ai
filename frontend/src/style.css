@@ -36,3 +36,6 @@ button:hover{filter:brightness(.93)}button:disabled{opacity:.45;cursor:default}
 em{font-style:normal;font-weight:600;font-size:12px;padding:2px 8px;border-radius:99px;margin-left:8px}
 .bad{background:#fee2e2;color:#991b1b}.soon{background:#fef3c7;color:#92400e}
 p{white-space:pre-wrap}
+.hint{color:var(--muted);margin:8px 0 16px}
+.steps{display:grid;gap:10px;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));padding:0;list-style-position:inside}
+.steps li{background:#eff6ff;border-radius:8px;padding:12px 14px}

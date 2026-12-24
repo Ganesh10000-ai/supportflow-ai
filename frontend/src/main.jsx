@@ -20,7 +20,7 @@ function Customer() {
   const [msg, setMsg] = useState("");
   const [busy, setBusy] = useState(false);
   return <>
-    <header className="hero"><h2>How can we help?</h2><p>Tell us what happened and keep your ticket ID to follow progress.</p></header>
+    <header className="hero"><h2>Need help? Send us your problem</h2><p>This page is for customers. Support staff should open “Team workspace” at the top.</p><ol className="steps"><li><b>Send a ticket.</b> Fill in the “New ticket” form.</li><li><b>Copy your ticket ID.</b> It appears after you send.</li><li><b>Check progress.</b> Enter the ID under “Track a ticket” to see status and replies.</li></ol></header>
     <div className="two"><section className="card"><h3>New ticket</h3>
     <form onSubmit={(e) => { const v = values(e); setBusy(true);
       run(api("/public/tickets", v).then((t) => setMsg("Ticket created. Save this ID: " + t.ref))).finally(() => setBusy(false)); }}>
@@ -40,7 +40,7 @@ function Customer() {
 function Auth({ done }) {
   const [isNew, setNew] = useState(false);
   return <form onSubmit={(e) => run(api(isNew ? "/auth/register" : "/auth/login", values(e)).then((r) => { localStorage.token = r.token; done(); }))}>
-    <h2>Team {isNew ? "signup" : "login"}</h2>
+    <h2>Team {isNew ? "signup" : "login"}</h2><p className="hint">For support staff only. Customers don’t need an account: choose “Customer” at the top. {isNew ? "Ask your team for the signup code." : "First time here? Choose “Create an account” below."}</p>
     {isNew && <><Field name="name" label="Name" /><Field name="code" label="Signup code" /></>}
     <Field name="email" type="email" label="Email" /><Field name="password" type="password" label="Password" />
     <button>{isNew ? "Create account" : "Log in"}</button>
@@ -104,15 +104,16 @@ function Team() {
   useEffect(() => { load(); }, [q, status]);
   return <>
     <div className="tabs">{["Dashboard", "Tickets", "Settings"].map((x) => <button key={x} aria-pressed={tab === x} onClick={() => { setTab(x); load(); }}>{x}</button>)}</div>
+    <p className="hint">{{ Dashboard: "An overview of all tickets. Charts fill in as customers send tickets.", Tickets: "Press Open on a ticket to read it, assign it, draft a reply with AI and publish it. Change its status to Resolved when done.", Settings: "Set how quickly each priority must be answered and solved, and which department handles each category." }[tab]}</p>
     {tab === "Settings" ? <Settings /> : tab === "Dashboard" ? (stats ? <>
       <div className="kpis">{[["Total tickets", stats.total], ["Open now", stats.open], ["SLA met", stats.sla == null ? "n/a" : stats.sla + "%"], ["Avg. resolution", stats.hours == null ? "n/a" : stats.hours + " h"]].map(([k, v]) => <div className="card" key={k}><strong>{v}</strong>{k}</div>)}</div>
       <div className="charts">{["Category", "Priority", "Sentiment", "Department", "Workload", "Common issues", "Resolved by agent", "SLA met by agent"].map((k) => <div key={k} className="card"><h3>{k}</h3>
-        <ResponsiveContainer height={200}><BarChart data={stats[k]}><XAxis dataKey="name" tick={{ fontSize: 12 }} /><YAxis allowDecimals={false} width={28} /><Tooltip /><Bar dataKey="count" fill="#2563eb" radius={[4, 4, 0, 0]} maxBarSize={48} /></BarChart></ResponsiveContainer></div>)}</div></> : <p>Loading…</p>) : <>
+        {!stats[k].length ? <p className="hint">{{ Category: "What tickets are about.", Priority: "How urgent tickets are.", Sentiment: "How customers feel.", Department: "Which team handles tickets.", Workload: "Open tickets per team member.", "Common issues": "Problems reported most often.", "Resolved by agent": "Tickets each member has resolved.", "SLA met by agent": "Tickets each member resolved on time." }[k]} No data yet.</p> : <ResponsiveContainer height={200}><BarChart data={stats[k]}><XAxis dataKey="name" tick={{ fontSize: 12 }} /><YAxis allowDecimals={false} width={28} /><Tooltip /><Bar dataKey="count" fill="#2563eb" radius={[4, 4, 0, 0]} maxBarSize={48} /></BarChart></ResponsiveContainer>}</div>)}</div></> : <p>Loading…</p>) : <>
     <div className="row"><input placeholder="Search subject or ID" value={q} onChange={(e) => setQ(e.target.value)} />
       <select aria-label="Status filter" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All statuses</option>{["Open", "In Progress", "Waiting for Customer", "Resolved", "Closed"].map((x) => <option key={x}>{x}</option>)}</select>
       <select aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value)}>{Object.keys(sorters).map((x) => <option key={x}>{x}</option>)}</select>
       <button onClick={load}>Refresh</button></div>
-    {list.length ? [...list].sort(sorters[sort]).map((t) => <Ticket key={t.id} t={t} agents={agents} reload={load} />) : <p>No tickets to show.</p>}
+    {list.length ? [...list].sort(sorters[sort]).map((t) => <Ticket key={t.id} t={t} agents={agents} reload={load} />) : <p className="hint">No tickets to show. Send one from the “Customer” page, or clear your search and filter.</p>}
     </>}
   </>;
 }
@@ -121,7 +122,7 @@ function App() {
   const [page, setPage] = useState(location.hash);
   const [authed, setAuthed] = useState(!!localStorage.token);
   useEffect(() => { onhashchange = () => setPage(location.hash); }, []);
-  return <><nav><h1>SupportFlow AI</h1><a href="#" aria-current={page !== "#team" ? "page" : undefined}>Help center</a><a href="#team" aria-current={page === "#team" ? "page" : undefined}>Team workspace</a>
+  return <><nav><h1>SupportFlow AI</h1><a href="#" aria-current={page !== "#team" ? "page" : undefined}>Customer</a><a href="#team" aria-current={page === "#team" ? "page" : undefined}>Team workspace</a>
     {authed && <button onClick={() => { localStorage.clear(); setAuthed(false); }}>Log out</button>}</nav>
     {page !== "#team" ? <Customer /> : authed ? <Team /> : <Auth done={() => setAuthed(true)} />}</>;
 }
