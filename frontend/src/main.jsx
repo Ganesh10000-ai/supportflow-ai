@@ -85,7 +85,7 @@ function Settings() {
   if (!c) return <p>Loading…</p>;
   const save = (path, key) => run(api(path, { [key]: c[key] }).then(() => alert("Saved")));
   return <div className="two">
-    <section className="card"><h3>SLA hours (response, resolution)</h3>{Object.entries(c.sla).map(([p, v]) => <div className="row" key={p}><b>{p}</b>{[0, 1].map((n) => <input key={n} type="number" min="1" aria-label={p + (n ? " resolution" : " response")} value={v[n]} onChange={(e) => setC({ ...c, sla: { ...c.sla, [p]: v.map((x, i) => i === n ? Number(e.target.value) : x) } })} />)}</div>)}
+    <section className="card"><h3>SLA targets</h3><div className="sla head"><span>Priority</span><span>First response (h)</span><span>Resolution (h)</span></div>{["Critical", "High", "Medium", "Low"].map((p) => [p, c.sla[p]]).map(([p, v]) => <div className="sla" key={p}><b>{p}</b>{[0, 1].map((n) => <input key={n} type="number" min="1" aria-label={p + (n ? " resolution" : " response")} value={v[n]} onChange={(e) => setC({ ...c, sla: { ...c.sla, [p]: v.map((x, i) => i === n ? Number(e.target.value) : x) } })} />)}</div>)}
       <button onClick={() => save("/admin/sla-policies", "sla")}>Save SLA</button></section>
     <section className="card"><h3>Routing rules</h3>{Object.entries(c.routing).map(([k, v]) => <label key={k}>{k}<input value={v} onChange={(e) => setC({ ...c, routing: { ...c.routing, [k]: e.target.value } })} /></label>)}
       <button onClick={() => save("/admin/routing-rules", "routing")}>Save routing</button></section>
@@ -107,7 +107,7 @@ function Team() {
     {tab === "Settings" ? <Settings /> : tab === "Dashboard" ? (stats ? <>
       <div className="kpis">{[["Total tickets", stats.total], ["Open now", stats.open], ["SLA met", stats.sla == null ? "n/a" : stats.sla + "%"], ["Avg. resolution", stats.hours == null ? "n/a" : stats.hours + " h"]].map(([k, v]) => <div className="card" key={k}><strong>{v}</strong>{k}</div>)}</div>
       <div className="charts">{["Category", "Priority", "Sentiment", "Department", "Workload", "Common issues", "Resolved by agent", "SLA met by agent"].map((k) => <div key={k} className="card"><h3>{k}</h3>
-        <ResponsiveContainer height={200}><BarChart data={stats[k]}><XAxis dataKey="name" tick={{ fontSize: 12 }} /><YAxis allowDecimals={false} width={28} /><Tooltip /><Bar dataKey="count" fill="#4f46e5" radius={[6, 6, 0, 0]} /></BarChart></ResponsiveContainer></div>)}</div></> : <p>Loading…</p>) : <>
+        <ResponsiveContainer height={200}><BarChart data={stats[k]}><XAxis dataKey="name" tick={{ fontSize: 12 }} /><YAxis allowDecimals={false} width={28} /><Tooltip /><Bar dataKey="count" fill="#2563eb" radius={[4, 4, 0, 0]} maxBarSize={48} /></BarChart></ResponsiveContainer></div>)}</div></> : <p>Loading…</p>) : <>
     <div className="row"><input placeholder="Search subject or ID" value={q} onChange={(e) => setQ(e.target.value)} />
       <select aria-label="Status filter" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All statuses</option>{["Open", "In Progress", "Waiting for Customer", "Resolved", "Closed"].map((x) => <option key={x}>{x}</option>)}</select>
       <select aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value)}>{Object.keys(sorters).map((x) => <option key={x}>{x}</option>)}</select>
@@ -121,7 +121,7 @@ function App() {
   const [page, setPage] = useState(location.hash);
   const [authed, setAuthed] = useState(!!localStorage.token);
   useEffect(() => { onhashchange = () => setPage(location.hash); }, []);
-  return <><nav><h1>SupportFlow AI</h1><a href="#">Customer</a><a href="#team">Team</a>
+  return <><nav><h1>SupportFlow AI</h1><a href="#" aria-current={page !== "#team" ? "page" : undefined}>Help center</a><a href="#team" aria-current={page === "#team" ? "page" : undefined}>Team workspace</a>
     {authed && <button onClick={() => { localStorage.clear(); setAuthed(false); }}>Log out</button>}</nav>
     {page !== "#team" ? <Customer /> : authed ? <Team /> : <Auth done={() => setAuthed(true)} />}</>;
 }
