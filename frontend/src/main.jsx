@@ -72,9 +72,23 @@ function Ticket({ t, agents, reload }) {
       <textarea rows="5" aria-label="Reply" value={text} onChange={(e) => setText(e.target.value)} />
       <div className="row"><button onClick={() => act("/draft-response")}>Draft with AI</button>
         <button disabled={!text} onClick={() => { act("/responses", { message: text }); setText(""); }}>Approve and publish</button>
-        <button onClick={() => setText("")}>Discard</button></div>
+        <button disabled={!text} onClick={() => act("/draft", { message: text }, "PUT")}>Save draft</button>
+        <button onClick={() => { act("/draft", undefined, "DELETE"); setText(""); }}>Reject draft</button></div>
       {log.map((e) => <p key={e.id}><small>{e.actor}: {e.text}</small></p>)}
     </>}
+  </div>;
+}
+
+function Settings() {
+  const [c, setC] = useState();
+  useEffect(() => { run(api("/admin/settings").then(setC)); }, []);
+  if (!c) return <p>Loading…</p>;
+  const save = (path, key) => run(api(path, { [key]: c[key] }).then(() => alert("Saved")));
+  return <div className="two">
+    <section className="card"><h3>SLA hours (response, resolution)</h3>{Object.entries(c.sla).map(([p, v]) => <div className="row" key={p}><b>{p}</b>{[0, 1].map((n) => <input key={n} type="number" min="1" aria-label={p + (n ? " resolution" : " response")} value={v[n]} onChange={(e) => setC({ ...c, sla: { ...c.sla, [p]: v.map((x, i) => i === n ? Number(e.target.value) : x) } })} />)}</div>)}
+      <button onClick={() => save("/admin/sla-policies", "sla")}>Save SLA</button></section>
+    <section className="card"><h3>Routing rules</h3>{Object.entries(c.routing).map(([k, v]) => <label key={k}>{k}<input value={v} onChange={(e) => setC({ ...c, routing: { ...c.routing, [k]: e.target.value } })} /></label>)}
+      <button onClick={() => save("/admin/routing-rules", "routing")}>Save routing</button></section>
   </div>;
 }
 
@@ -82,19 +96,23 @@ function Team() {
   const [list, setList] = useState([]), [agents, setAgents] = useState([]), [stats, setStats] = useState();
   const [tab, setTab] = useState("Dashboard");
   const [q, setQ] = useState(""), [status, setStatus] = useState("");
+  const [sort, setSort] = useState("Due first");
+  const rank = ["Critical", "High", "Medium", "Low"];
+  const sorters = { "Due first": () => 0, Newest: (a, b) => b.id - a.id, Oldest: (a, b) => a.id - b.id, Priority: (a, b) => rank.indexOf(a.priority) - rank.indexOf(b.priority) };
   const load = () => run(Promise.all([api(`/tickets?q=${encodeURIComponent(q)}&status=${status}`), api("/agents"), api("/analytics/overview")])
     .then(([a, b, c]) => { setList(a); setAgents(b); setStats(c); }));
   useEffect(() => { load(); }, [q, status]);
   return <>
-    <div className="tabs">{["Dashboard", "Tickets"].map((x) => <button key={x} aria-pressed={tab === x} onClick={() => { setTab(x); load(); }}>{x}</button>)}</div>
-    {tab === "Dashboard" ? (stats ? <>
+    <div className="tabs">{["Dashboard", "Tickets", "Settings"].map((x) => <button key={x} aria-pressed={tab === x} onClick={() => { setTab(x); load(); }}>{x}</button>)}</div>
+    {tab === "Settings" ? <Settings /> : tab === "Dashboard" ? (stats ? <>
       <div className="kpis">{[["Total tickets", stats.total], ["Open now", stats.open], ["SLA met", stats.sla == null ? "n/a" : stats.sla + "%"], ["Avg. resolution", stats.hours == null ? "n/a" : stats.hours + " h"]].map(([k, v]) => <div className="card" key={k}><strong>{v}</strong>{k}</div>)}</div>
-      <div className="charts">{["Category", "Priority", "Sentiment", "Department", "Workload"].map((k) => <div key={k} className="card"><h3>{k}</h3>
+      <div className="charts">{["Category", "Priority", "Sentiment", "Department", "Workload", "Common issues", "Resolved by agent", "SLA met by agent"].map((k) => <div key={k} className="card"><h3>{k}</h3>
         <ResponsiveContainer height={200}><BarChart data={stats[k]}><XAxis dataKey="name" tick={{ fontSize: 12 }} /><YAxis allowDecimals={false} width={28} /><Tooltip /><Bar dataKey="count" fill="#4f46e5" radius={[6, 6, 0, 0]} /></BarChart></ResponsiveContainer></div>)}</div></> : <p>Loading…</p>) : <>
     <div className="row"><input placeholder="Search subject or ID" value={q} onChange={(e) => setQ(e.target.value)} />
       <select aria-label="Status filter" value={status} onChange={(e) => setStatus(e.target.value)}><option value="">All statuses</option>{["Open", "In Progress", "Waiting for Customer", "Resolved", "Closed"].map((x) => <option key={x}>{x}</option>)}</select>
+      <select aria-label="Sort" value={sort} onChange={(e) => setSort(e.target.value)}>{Object.keys(sorters).map((x) => <option key={x}>{x}</option>)}</select>
       <button onClick={load}>Refresh</button></div>
-    {list.length ? list.map((t) => <Ticket key={t.id} t={t} agents={agents} reload={load} />) : <p>No tickets to show.</p>}
+    {list.length ? [...list].sort(sorters[sort]).map((t) => <Ticket key={t.id} t={t} agents={agents} reload={load} />) : <p>No tickets to show.</p>}
     </>}
   </>;
 }
