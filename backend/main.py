@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 import ai
-from db import Session, User, Ticket, Event, Setting, now
+from db import Session, User, Ticket, Event, Setting, Department, AIAnalysis, Assignment, Response, now
 
 SECRET = os.environ["JWT_SECRET"]
 SIGNUP_CODE = os.environ["SIGNUP_CODE"]
@@ -102,6 +102,10 @@ def auto_assign(s, t):
         t.agent_id = min(ids, key=lambda i: load[i])
         log(s, t, "system", "assign", f"Assigned to {s.get(User, t.agent_id).name}")
 
+def record(s, t):
+    s.merge(Department(name=t.department))
+    s.add(Assignment(ticket_id=t.id, agent_id=t.agent_id, department=t.department))
+
 def set_due(t, s):
     a, b = setting(s, "sla")[t.priority]
     t.response_due, t.resolution_due = t.created_at + timedelta(hours=a), t.created_at + timedelta(hours=b)
@@ -114,9 +118,11 @@ def run_ai(t, s):
         if t.category == "Payment" and t.priority == "Low": t.priority = "Medium"
         t.department = setting(s, "routing").get(t.category, "General Support")
         set_due(t, s)
+        s.add(AIAnalysis(ticket_id=t.id, data=result))
         log(s, t, "system", "analysis", f"{result['category']}, {result['sentiment']}, {result['urgency']}: {result['reason']}")
     s.add(Event(ticket_id=t.id, actor="system", kind="ai", text=f"Routed to {t.department}, {t.priority}" if result else "AI unavailable, triage manually"))
     auto_assign(s, t)
+    record(s, t)
     s.commit()
 
 @app.post("/public/tickets")
@@ -168,6 +174,7 @@ def update(i: int, d: Patch, u=Depends(me), s=Depends(db)):
             log(s, t, u.name, "change", f"department: {old_d} → {t.department}")
         if k == "priority": set_due(t, s)
         if k == "status": t.resolved_at = (t.resolved_at or now()) if v in CLOSED else None
+    if {"agent_id", "category"} & d.model_fields_set: record(s, t)
     s.commit()
     return row(t)
 
@@ -188,6 +195,7 @@ def reply(i: int, d: Reply, u=Depends(me), s=Depends(db)):
     t = get(i, s)
     t.responded_at, t.draft = t.responded_at or now(), ""
     s.add(Event(ticket_id=i, actor=u.name, kind="reply", text=d.message))
+    s.add(Response(ticket_id=i, sender_id=u.id, message=d.message))
     s.commit()
     return row(t)
 

@@ -49,4 +49,22 @@ class Setting(Base):
     __tablename__ = "settings"
     key: Mapped[str] = col(primary_key=True)
     value: Mapped[dict] = col(JSON)
+class Department(Base):
+    __tablename__ = "departments"
+    name: Mapped[str] = col(primary_key=True)
+class History:
+    id: Mapped[int] = col(primary_key=True)
+    ticket_id: Mapped[int] = col(ForeignKey("tickets.id"), index=True)
+    created_at: Mapped[datetime] = col(default=now)
+class AIAnalysis(History, Base):
+    __tablename__ = "ticket_ai_analysis"
+    data: Mapped[dict] = col(JSON)
+class Assignment(History, Base):
+    __tablename__ = "ticket_assignments"
+    agent_id: Mapped[int | None] = col(ForeignKey("users.id"))
+    department: Mapped[str]
+class Response(History, Base):
+    __tablename__ = "responses"
+    sender_id: Mapped[int] = col(ForeignKey("users.id"))
+    message: Mapped[str]
 Base.metadata.create_all(engine)
