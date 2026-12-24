@@ -45,4 +45,8 @@ class Event(Base):  # replies and audit trail
     kind: Mapped[str]
     text: Mapped[str]
     created_at: Mapped[datetime] = col(default=now)
+class Setting(Base):
+    __tablename__ = "settings"
+    key: Mapped[str] = col(primary_key=True)
+    value: Mapped[dict] = col(JSON)
 Base.metadata.create_all(engine)

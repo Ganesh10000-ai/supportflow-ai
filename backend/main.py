@@ -9,7 +9,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 import ai
-from db import Session, User, Ticket, Event, now
+from db import Session, User, Ticket, Event, Setting, now
 
 SECRET = os.environ["JWT_SECRET"]
 SIGNUP_CODE = os.environ["SIGNUP_CODE"]
@@ -88,8 +88,22 @@ def login(d: Login, s=Depends(db)):
         if hmac.compare_digest(h, pw(d.password, bytes.fromhex(salt))): return token(u)
     raise HTTPException(401, "Wrong email or password")
 
-def set_due(t):
-    a, b = SLA[t.priority]
+def setting(s, key):
+    row_ = s.get(Setting, key)
+    return {**(SLA if key == "sla" else DEPT), **(row_.value if row_ else {})}
+
+def log(s, t, actor, kind, text):
+    s.add(Event(ticket_id=t.id, actor=actor, kind=kind, text=text))
+
+def auto_assign(s, t):
+    load = Counter(s.scalars(select(Ticket.agent_id).where(Ticket.status.not_in(CLOSED))))
+    ids = list(s.scalars(select(User.id)))
+    if ids and not t.agent_id:
+        t.agent_id = min(ids, key=lambda i: load[i])
+        log(s, t, "system", "assign", f"Assigned to {s.get(User, t.agent_id).name}")
+
+def set_due(t, s):
+    a, b = setting(s, "sla")[t.priority]
     t.response_due, t.resolution_due = t.created_at + timedelta(hours=a), t.created_at + timedelta(hours=b)
 
 def run_ai(t, s):
@@ -98,15 +112,17 @@ def run_ai(t, s):
     if result:
         t.analysis, t.category, t.priority = result, result["category"], result["urgency"]
         if t.category == "Payment" and t.priority == "Low": t.priority = "Medium"
-        t.department = DEPT.get(t.category, "General Support")
-        set_due(t)
+        t.department = setting(s, "routing").get(t.category, "General Support")
+        set_due(t, s)
+        log(s, t, "system", "analysis", f"{result['category']}, {result['sentiment']}, {result['urgency']}: {result['reason']}")
     s.add(Event(ticket_id=t.id, actor="system", kind="ai", text=f"Routed to {t.department}, {t.priority}" if result else "AI unavailable, triage manually"))
+    auto_assign(s, t)
     s.commit()
 
 @app.post("/public/tickets")
 def create(d: NewTicket, s=Depends(db)):
     t = Ticket(ref="TKT-" + secrets.token_hex(6).upper(), created_at=now(), priority="Medium", **d.model_dump())
-    set_due(t); s.add(t); s.commit()
+    set_due(t, s); s.add(t); s.commit()
     run_ai(t, s)
     return {"ref": t.ref}
 
@@ -147,8 +163,10 @@ def update(i: int, d: Patch, u=Depends(me), s=Depends(db)):
         if old == v: continue
         setattr(t, k, v)
         s.add(Event(ticket_id=i, actor=u.name, kind="change", text=f"{k}: {old} → {v}"))
-        if k == "category": t.department = DEPT.get(v, "General Support")
-        if k == "priority": set_due(t)
+        if k == "category":
+            old_d, t.department = t.department, setting(s, "routing").get(v, "General Support")
+            log(s, t, u.name, "change", f"department: {old_d} → {t.department}")
+        if k == "priority": set_due(t, s)
         if k == "status": t.resolved_at = (t.resolved_at or now()) if v in CLOSED else None
     s.commit()
     return row(t)
@@ -179,12 +197,59 @@ def stats(u=Depends(me), s=Depends(db)):
     names = {a.id: a.name for a in s.scalars(select(User))}
     done = [t for t in ts if t.resolved_at]
     ok = sum(t.resolved_at <= t.resolution_due for t in done)
-    chart = lambda c: [{"name": k, "count": v} for k, v in Counter(c).items()]
+    chart = lambda c: [{"name": k, "count": v} for k, v in Counter(c).most_common()]
     return {
         "total": len(ts), "open": sum(t.status not in CLOSED for t in ts),
         "sla": round(100 * ok / len(done)) if done else None,
         "hours": round(sum((t.resolved_at - t.created_at).total_seconds() for t in done) / 3600 / len(done), 1) if done else None,
+        "Common issues": chart(t.analysis["issue"].lower() for t in ts if t.analysis and t.analysis.get("issue"))[:8],
+        "Resolved by agent": chart(names.get(t.agent_id, "Unassigned") for t in done),
+        "SLA met by agent": chart(names.get(t.agent_id, "Unassigned") for t in done if t.resolved_at <= t.resolution_due),
         "Department": chart(t.department for t in ts), "Category": chart(t.category for t in ts), "Priority": chart(t.priority for t in ts),
         "Sentiment": chart(t.analysis["sentiment"] for t in ts if t.analysis),
         "Workload": chart(names.get(t.agent_id, "Unassigned") for t in ts if t.status not in CLOSED),
     }
+
+class Assign(BaseModel):
+    agent_id: int
+
+@app.post("/tickets/{i}/assign")
+def assign(i: int, d: Assign, u=Depends(me), s=Depends(db)):
+    return update(i, Patch(agent_id=d.agent_id), u, s)
+
+@app.put("/tickets/{i}/draft")
+def save_draft(i: int, d: Reply, u=Depends(me), s=Depends(db)):
+    t = get(i, s); t.draft = d.message; log(s, t, u.name, "draft", "Draft saved"); s.commit()
+    return row(t)
+
+@app.delete("/tickets/{i}/draft")
+def reject_draft(i: int, u=Depends(me), s=Depends(db)):
+    t = get(i, s); log(s, t, u.name, "draft", "Draft rejected: " + t.draft); t.draft = ""; s.commit()
+    return row(t)
+
+@app.get("/sla/monitor")
+def monitor(u=Depends(me), s=Depends(db)):
+    open_ = s.scalars(select(Ticket).where(Ticket.status.not_in(CLOSED)).order_by(Ticket.resolution_due))
+    return [{"ref": t.ref, "breached": t.escalated, "minutes_left": int((t.resolution_due - now()).total_seconds() // 60)} for t in open_]
+
+class Policies(BaseModel):
+    sla: dict[Literal["Low", "Medium", "High", "Critical"], tuple[int, int]]
+class Routing(BaseModel):
+    routing: dict[Literal["Payment", "Technical", "Delivery", "Account", "Other"], str]
+
+def save(s, key, value):
+    s.merge(Setting(key=key, value=value)); s.commit()
+    return setting(s, key)
+
+@app.get("/admin/settings")
+def read_settings(u=Depends(me), s=Depends(db)):
+    return {"sla": setting(s, "sla"), "routing": {"Other": "General Support", **setting(s, "routing")}}
+
+@app.post("/admin/sla-policies")
+def set_sla(d: Policies, u=Depends(me), s=Depends(db)):
+    if any(h < 1 or h > 720 for pair in d.sla.values() for h in pair): raise HTTPException(422, "Hours must be 1 to 720")
+    return save(s, "sla", d.sla)
+
+@app.post("/admin/routing-rules")
+def set_routing(d: Routing, u=Depends(me), s=Depends(db)):
+    return save(s, "routing", d.routing)
