@@ -1,11 +1,30 @@
-:root{font:16px/1.5 "Atkinson Hyperlegible",system-ui,sans-serif;color:#17263c;background:#eef2f5}
-body{margin:0 auto;max-width:960px;padding:16px}
-nav,.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-input,textarea,select,button{font:inherit;padding:8px;border:1px solid #b8c4d0;border-radius:4px}
-input,textarea{box-sizing:border-box;width:100%}
+@import url("https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;600;800&display=swap");
+:root{font:16px/1.5 "Plus Jakarta Sans",system-ui,sans-serif;color:#1e1b4b;background:#f3f4fc}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:1100px;padding:16px}
+nav{display:flex;gap:16px;align-items:center;flex-wrap:wrap;background:#1e1b4b;color:#fff;padding:12px 20px;border-radius:14px}
+nav h1{font-size:1.2rem;margin:0 auto 0 0}
+nav a{color:#c7d2fe;font-weight:600;text-decoration:none}
+.hero{background:linear-gradient(120deg,#4f46e5,#7c3aed);color:#fff;padding:28px;border-radius:18px;margin:16px 0}
+.hero h2{font-size:2rem;margin:0}
+.two,.charts,.kpis{display:grid;gap:16px;margin:16px 0;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))}
+.two{align-items:start}
+.kpis{grid-template-columns:repeat(auto-fit,minmax(180px,1fr))}
+.card,.ticket,main>form{background:#fff;border:1px solid #e0e2f5;border-radius:14px;padding:18px;min-width:0}
+.kpis strong{display:block;font-size:2rem;color:#4f46e5}
+form{display:grid;gap:10px}
+body form:not(.card *){max-width:460px;margin:24px auto;background:#fff;padding:24px;border-radius:14px}
+input,textarea,select,button{font:inherit;padding:10px 14px;border:1px solid #cdd0ea;border-radius:10px;background:#fff;color:inherit}
+input,textarea{width:100%}
+button{background:#4f46e5;border-color:#4f46e5;color:#fff;font-weight:600;cursor:pointer}
+button:disabled{opacity:.5}
+:focus-visible{outline:3px solid #a5b4fc}
+.tabs,.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.tabs{margin:16px 0}
+.tabs button[aria-pressed=false]{background:#fff;color:#4f46e5}
 .row input{width:auto;flex:1}
-button{background:#0b6e75;color:#fff;cursor:pointer}
-form{display:grid;gap:8px;max-width:520px}
-.ticket{background:#fff;border-left:8px solid #8a9bb0;padding:12px;margin:10px 0}
-.High{border-color:#d98a00}.Critical{border-color:#b3261e}
+.ticket{margin:12px 0;border-left:6px solid #94a3b8}
+.High{border-left-color:#f59e0b}.Critical{border-left-color:#dc2626}
+em{font-style:normal;font-weight:600;padding:2px 8px;border-radius:99px;margin-left:8px}
+.bad{background:#fee2e2;color:#991b1b}.soon{background:#fef3c7;color:#92400e}
 p{white-space:pre-wrap}
