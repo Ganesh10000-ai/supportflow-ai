@@ -154,8 +154,24 @@ def create(d: NewTicket, u=Depends(me), s=Depends(db)):
 @app.get("/my/tickets")
 def mine(u=Depends(me), s=Depends(db)):
     q = select(Ticket).join(Owner, Owner.ticket_id == Ticket.id).where(Owner.user_id == u.id).order_by(Ticket.id.desc())
-    replies = lambda t: list(s.scalars(select(Event.text).where(Event.ticket_id == t.id, Event.kind == "reply")))
-    return [{"ref": t.ref, "subject": t.subject, "status": t.status, "replies": replies(t)} for t in s.scalars(q)]
+    return [{"ref": t.ref, "subject": t.subject, "status": t.status, "messages": thread(t, s)} for t in s.scalars(q)]
+
+def thread(t, s):
+    q = select(Event).where(Event.ticket_id == t.id, Event.kind.in_(["reply", "customer"])).order_by(Event.id)
+    return [{"mine": e.kind == "customer", "text": e.text} for e in s.scalars(q)]
+
+@app.post("/my/tickets/{ref}/messages")
+def follow_up(ref: str, d: Reply, u=Depends(me), s=Depends(db)):
+    t = s.scalar(select(Ticket).join(Owner, Owner.ticket_id == Ticket.id).where(Ticket.ref == ref, Owner.user_id == u.id))
+    if not t: raise HTTPException(404, "Ticket not found")
+    if t.status == "Closed": raise HTTPException(409, "This ticket is closed. Please send a new one.")
+    log(s, t, f"{u.name} (customer)", "customer", d.message)
+    new = {"Waiting for Customer": "In Progress", "Resolved": "Open"}.get(t.status)
+    if new:
+        log(s, t, "system", "change", f"status: {t.status} → {new}")
+        t.status, t.resolved_at = new, None
+    s.commit()
+    return {"status": t.status}
 
 def get(i, s):
     t = s.get(Ticket, i)
@@ -203,7 +219,7 @@ def reanalyze(i: int, u=Depends(staff), s=Depends(db)):
 @app.post("/tickets/{i}/draft-response")
 def make_draft(i: int, u=Depends(staff), s=Depends(db)):
     t = get(i, s)
-    try: t.draft = ai.draft(f"{t.subject}\n{t.description}")
+    try: t.draft = ai.draft("\n".join([t.subject, t.description] + [("Customer: " if x["mine"] else "Support: ") + x["text"] for x in thread(t, s)]))
     except Exception: raise HTTPException(503, "AI unavailable. Write the reply yourself.")
     s.commit()
     return row(t)
