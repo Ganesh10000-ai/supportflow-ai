@@ -24,3 +24,30 @@ def test_flow(monkeypatch):
 def test_bad_ai_output(monkeypatch):
     monkeypatch.setattr(ai, "ask", lambda *a, **k: "not json")
     assert ai.analyze("x") is None
+
+def auth(email):
+    r = c.post("/auth/register", json={"name": "B", "email": email, "password": "password1", "code": "code"})
+    return {"Authorization": "Bearer " + r.json()["token"]}
+
+def test_access_and_validation():
+    bad = {"name": "B", "email": "z@x.com", "password": "password1", "code": "nope"}
+    assert c.post("/auth/register", json=bad).status_code == 403
+    assert c.get("/analytics/overview").status_code == 401
+    assert c.post("/public/tickets", json={**T, "email": "bad"}).status_code == 422
+
+def test_sla_routing_and_history(monkeypatch):
+    h = auth("b@x.com")
+    monkeypatch.setattr(ai, "analyze", lambda _: None)
+    ref = c.post("/public/tickets", json=T).json()["ref"]
+    t = next(x for x in c.get("/tickets", headers=h).json() if x["ref"] == ref)
+    c.post("/admin/routing-rules", json={"routing": {"Delivery": "Shipping"}}, headers=h)
+    t = c.patch(f"/tickets/{t['id']}", json={"category": "Delivery"}, headers=h).json()
+    assert t["department"] == "Shipping"
+    with main.Session.begin() as s:
+        x = s.get(main.Ticket, t["id"]); x.response_due = x.resolution_due = x.created_at
+    main.escalate()
+    assert next(x for x in c.get("/sla/monitor", headers=h).json() if x["ref"] == ref)["breached"]
+    c.post(f"/tickets/{t['id']}/responses", json={"message": "On it"}, headers=h)
+    assert c.get(f"/public/tickets/{ref}").json()["replies"] == ["On it"]
+    with main.Session() as s:
+        assert s.query(main.Response).count() and s.query(main.Assignment).count()
